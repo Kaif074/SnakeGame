@@ -28,6 +28,7 @@ const minStepMs=84;
 const speedIntervalMs=5000;
 let nextSpeedUpAt=0;
 const fruitBoostMs=10;
+const playerName="Hafsa";
 let playing=false;
 let last=0;
 let acc=0;
@@ -60,7 +61,10 @@ let gameQuoteIntervalMs=12000;
 let high=0;
 let audioOn=true;
 let ac=null;
-let edgePulseUntil=0;
+let tapEffects=[];
+const doubleTapThreshold=450;
+let lastTapTs=0;
+let lastTapPos=null;
 function setState(ns,reason){
  console.log("[State]",gameState,"→",ns,"reason=",reason||"");
  gameState=ns;
@@ -76,14 +80,24 @@ function updateQuoteVisibility(){
   }
  }
 }
+function withName(t){
+ const s=String(t||"");
+ return /hafsa/i.test(s)?s:(s? s+" Hafsa" : "Hafsa");
+}
 function triggerLossQuote(){
  const pool=getHybridQuotes();
  if(!pool.length){updateQuoteVisibility();return}
  quoteIdx=(quoteIdx+1)%pool.length;
- const qt=pool[quoteIdx]+" hafsa";
+ const qt=withName(pool[quoteIdx]);
  if(quoteDisplay)quoteDisplay.textContent=qt;
  updateQuoteVisibility();
  console.log("[Quote] loss",qt);
+}
+function getNextQuote(){
+ const pool=getHybridQuotes();
+ if(!pool.length)return "";
+ quoteIdx=(quoteIdx+1)%pool.length;
+ return pool[quoteIdx];
 }
 function ensureAudio(){
  if(!ac){const C=window.AudioContext||window.webkitAudioContext;if(C)ac=new C();}
@@ -108,7 +122,7 @@ function scheduleGameplayQuote(){
  const pool=getHybridQuotes();
  if(!pool.length)return;
  quoteIdx=(quoteIdx+1)%pool.length;
- const qt=pool[quoteIdx]+" hafsa";
+ const qt=withName(pool[quoteIdx]);
  if(quoteDisplay)quoteDisplay.textContent=qt;
  quoteActive=true;
  nextQuoteAt=elapsed+gameQuoteIntervalMs;
@@ -133,8 +147,12 @@ if(scoreEl)scoreEl.textContent=String(score);
  nextQuoteAt=elapsed+gameQuoteIntervalMs;
  nextSpeedUpAt=elapsed+speedIntervalMs;
  quoteActive=false;
+ particles=[];floats=[];overlay=null;restartAt=null;lastTapTs=0;
  updateQuoteVisibility();
  setState(State.init,"reset");
+}
+function safeRestart(){
+ try{reset();start();overlay=null;console.log("[Restart] ok")}catch(e){console.error("[Restart] failed",e)}
 }
 function pickIdx(arr,prev){
  let i=rnd(arr.length);
@@ -167,14 +185,14 @@ function initFruits(){
   {n:"orange",d:(c,x,y,s)=>{c.save();c.fillStyle="#fb8c00";c.beginPath();c.arc(x,y,s*0.4,0,Math.PI*2);c.fill();c.fillStyle="rgba(255,255,255,0.12)";for(let i=0;i<14;i++){const a=Math.random()*Math.PI*2;const rx=Math.cos(a)*s*0.3;const ry=Math.sin(a)*s*0.3;c.beginPath();c.arc(x+rx,y+ry,0.8,0,Math.PI*2);c.fill();}c.restore();}},
   {n:"eggplant",d:(c,x,y,s)=>{c.save();c.fillStyle="#6a1b9a";c.beginPath();c.ellipse(x,y,s*0.28,s*0.45,0,0,Math.PI*2);c.fill();c.fillStyle="#2e7d32";c.beginPath();c.moveTo(x,y-s*0.45);c.lineTo(x+s*0.15,y-s*0.3);c.lineTo(x-s*0.15,y-s*0.3);c.closePath();c.fill();c.restore();}},
   {n:"cherry",d:(c,x,y,s)=>{c.save();c.fillStyle="#c62828";c.beginPath();c.arc(x-s*0.12,y+s*0.1,s*0.14,0,Math.PI*2);c.arc(x+s*0.12,y+s*0.1,s*0.14,0,Math.PI*2);c.fill();c.strokeStyle="#6d4c41";c.beginPath();c.moveTo(x-s*0.12,y+s*0.1);c.quadraticCurveTo(x-4,y-6,x,y-10);c.moveTo(x+s*0.12,y+s*0.1);c.quadraticCurveTo(x+4,y-6,x,y-10);c.stroke();c.restore();}},
-  {n:"pear",d:(c,x,y,s)=>{c.save();c.fillStyle="#9ccc65";c.beginPath();c.ellipse(x,y+s*0.1,s*0.28,s*0.36,0,0,Math.PI*2);c.ellipse(x,y-s*0.18,s*0.18,s*0.24,0,0,Math.PI*2);c.fill();c.strokeStyle="#6d4c41";c.beginPath();c.moveTo(x,y-s*0.4);c.lineTo(x+6,y-s*0.55);c.stroke();c.restore();}}
+  {n:"pear",d:(c,x,y,s)=>{c.save();c.fillStyle="#0d47a1";c.beginPath();c.ellipse(x,y+s*0.1,s*0.28,s*0.36,0,0,Math.PI*2);c.ellipse(x,y-s*0.18,s*0.18,s*0.24,0,0,Math.PI*2);c.fill();c.strokeStyle="#6d4c41";c.beginPath();c.moveTo(x,y-s*0.4);c.lineTo(x+6,y-s*0.55);c.stroke();c.restore();}}
  ];
 }
 const posTexts=[
- "You are a kind person Hafsa",
- "Thank you Hafsa",
+ "You are a kind person",
+ "Thank you",
  "You are a saviour",
- "You can do it Hafsa",
+ "You can do it",
  "You are a nice person",
  "Everything will go well believe it",
  "You will achieve what you want",
@@ -187,10 +205,11 @@ const endTexts=[
  "Your strong Hafsa you can do it"
 ];
 function showGameOver(){
- lastEnd=pickIdx(endTexts,lastEnd);
- const txt=endTexts[lastEnd]+" hafsa";
- overlay={title:"Hafsa",text:txt,start:elapsed,duration:4800};
- endMsgs=[{text:txt,start:elapsed,duration:4800}];
+ const stats="Score: "+score;
+ const q=getNextQuote();
+ const body= (q ? stats+"\n"+withName(q) : stats);
+ overlay={title:"Game Over",text:body,buttonText:"Restart",start:elapsed,duration:120000};
+ endMsgs=[];
  restartAt=elapsed+overlay.duration;
  setState(State.lost,"collision");
  triggerLossQuote();
@@ -221,26 +240,28 @@ function wrapLines(c,text,maxWidth){
  }
  return lines;
 }
-function drawOverlayBox(c,title,text){
+function drawOverlayBox(c,a,b){
+ const data=typeof a==="object"?a:{title:a||"",text:b||""};
+ const isMobile=window.innerWidth<768;
  const base=Math.floor(Math.min(canvas.width,canvas.height)*0.05);
- const titleSize=Math.floor(base*1.2);
- const bodySize=base;
+ const bodyMin=isMobile?24:32;
+ const bodySize=Math.max(bodyMin,base);
+ const titleMin=36;
+ const titleSize=Math.max(titleMin,Math.floor(bodySize*1.3));
  const maxW=Math.min(canvas.width*0.86, Math.max(320, canvas.width*0.8));
- c.textAlign="center";
- c.fillStyle="#e8eaed";
- c.font=titleSize+"px system-ui";
- const tLines=wrapLines(c,title,maxW);
- c.font=bodySize+"px system-ui";
- const bLines=wrapLines(c,text,maxW);
- const lineGap=Math.floor(bodySize*0.4);
- const totalH=tLines.length*titleSize + bLines.length*bodySize + lineGap + 40;
+ const tLines=wrapLines(c,data.title||"",maxW);
+ const bLines=wrapLines(c,data.text||"",maxW);
+ const lineGap=Math.floor(bodySize*0.5);
+ const btnH=data.buttonText?Math.max(56,Math.floor(bodySize*2.2)):0;
+ const btnW=data.buttonText?Math.max(220,Math.floor(maxW*0.5)):0;
+ const totalH=tLines.length*titleSize + bLines.length*bodySize + lineGap + 40 + (btnH?btnH+18:0);
  const bw=maxW+64;
  const bx=(canvas.width-bw)/2;
  const by=(canvas.height-totalH-40)/2;
  const bh=totalH+40;
  const r=16;
  c.save();
- c.globalAlpha=0.9;
+ c.globalAlpha=0.92;
  c.fillStyle="#0e1216";
  c.beginPath();
  c.moveTo(bx+r,by);
@@ -256,18 +277,32 @@ function drawOverlayBox(c,title,text){
  c.restore();
  c.save();
  c.textAlign="center";
- c.fillStyle="#e8eaed";
+ c.fillStyle="#ffffff";
  c.font=titleSize+"px system-ui";
  let y=by+28+titleSize;
- for(const t of tLines){
-  c.fillText(t,canvas.width/2,y);
-  y+=titleSize;
- }
+ for(const t of tLines){c.fillText(t,canvas.width/2,y);y+=titleSize}
  y+=lineGap;
  c.font=bodySize+"px system-ui";
- for(const l of bLines){
-  c.fillText(l,canvas.width/2,y);
-  y+=bodySize;
+ for(const l of bLines){c.fillText(l,canvas.width/2,y);y+=bodySize}
+ if(btnH){
+  const rx=(canvas.width-btnW)/2;
+  const ry=y+18;
+  c.fillStyle="#1f6f2e";
+  c.beginPath();
+  c.moveTo(rx+12,ry);
+  c.lineTo(rx+btnW-12,ry);
+  c.quadraticCurveTo(rx+btnW,ry,rx+btnW,ry+12);
+  c.lineTo(rx+btnW,ry+btnH-12);
+  c.quadraticCurveTo(rx+btnW,ry+btnH,rx+btnW-12,ry+btnH);
+  c.lineTo(rx+12,ry+btnH);
+  c.quadraticCurveTo(rx,ry+btnH,rx,ry+btnH-12);
+  c.lineTo(rx,ry+12);
+  c.quadraticCurveTo(rx,ry,rx+12,ry);
+  c.fill();
+  c.fillStyle="#e8eaed";
+  c.font=Math.max(bodySize,24)+"px system-ui";
+  c.fillText(data.buttonText,canvas.width/2,ry+btnH*0.65);
+  if(data===overlay){overlay.buttonRect={x:rx,y:ry,w:btnW,h:btnH}}
  }
  c.restore();
 }
@@ -277,19 +312,17 @@ function sanitizeQuote(q){
  const words=t.split(/\s+/).slice(0,20);
  return words.join(" ");
 }
-function loadQuotes(){
- try{const raw=localStorage.getItem("snake_user_quotes");quotesUser=Array.isArray(JSON.parse(raw))?JSON.parse(raw).map(sanitizeQuote).filter(Boolean):[]}catch(e){quotesUser=[]}
+ function loadQuotes(){
+  try{const raw=localStorage.getItem("snake_user_quotes");quotesUser=Array.isArray(JSON.parse(raw))?JSON.parse(raw).map(sanitizeQuote).filter(Boolean):[]}catch(e){quotesUser=[]}
  quotesDefault=[
-  "Keep going",
-  "You can do it",
-  "Stay positive",
-  "Small steps matter",
-  "Believe in yourself",
-  "Progress over perfection",
-  "One step at a time",
-  "Focus and breathe",
-  "Make it happen",
-  "Trust your journey"
+  "Keep going and trust yourself",
+  "Small steps create big change",
+  "Focus, breathe, and keep moving",
+  "You are stronger than you think",
+  "Progress over perfection every day",
+  "Believe, act, and achieve",
+  "Persistence beats resistance",
+  "Your effort today matters"
  ];
 }
 function saveQuotes(){
@@ -305,7 +338,7 @@ function rotateQuote(){
  const pool=getHybridQuotes();
  if(!pool.length){if(quoteDisplay)quoteDisplay.textContent="";return}
  quoteIdx=(quoteIdx+1)%pool.length;
- if(quoteDisplay)quoteDisplay.textContent=pool[quoteIdx];
+ if(quoteDisplay)quoteDisplay.textContent=withName(pool[quoteIdx]);
 }
 function resizeCanvas(){
  const availW=Math.floor(window.innerWidth);
@@ -346,7 +379,6 @@ acc-=stepMs;
 dir=nextDir;
 const head={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
  const near=Math.min(head.x,cols-1-head.x,head.y,rows-1-head.y);
- if(near<=1){edgePulseUntil=elapsed+600;playArea?.classList.add('edge-pulse')}
 if(!inside(head)||snake.some(s=>eq(s,head))){
  playing=false;
  showGameOver();
@@ -378,7 +410,7 @@ grow+=1;
  const tx=hx+hpx*size*0.7;
  const ty=hy+hpy*size*0.2;
  lastPos=pickIdx(posTexts,lastPos);
- const msg=posTexts[lastPos]+" hafsa";
+ const msg=withName(posTexts[lastPos]);
  const dur=2000+rnd(1000);
  if(elapsed-lastFruitMsgTs>400){
   floats.push({text:msg,x:tx,y:ty,start:elapsed,duration:dur});
@@ -397,7 +429,7 @@ snake.pop();
 }
 function draw(){
 ctx.clearRect(0,0,canvas.width,canvas.height);
-if(grass)ctx.drawImage(grass,0,0);
+ if(grass)ctx.drawImage(grass,0,0);
 ctx.shadowColor="#69f0ae";
 ctx.shadowBlur=12;
 const amp=3;
@@ -471,11 +503,27 @@ for(let i=floats.length-1;i>=0;i--){
  ctx.globalAlpha=alpha;
  ctx.fillStyle="#fff";
  ctx.textAlign="center";
- ctx.font=Math.floor(size*0.7)+"px system-ui";
+const isMobileMsg=window.innerWidth<768;
+const msgMin=isMobileMsg?24:32;
+ctx.font=Math.max(Math.floor(size*0.7),msgMin)+"px system-ui";
  ctx.fillText(f.text,f.x,oy);
 }
 ctx.restore();
 ctx.shadowColor="transparent";
+ ctx.save();
+ for(let i=tapEffects.length-1;i>=0;i--){
+  const e=tapEffects[i];
+  const t=(elapsed-e.start)/500;
+  if(t>=1){tapEffects.splice(i,1);continue}
+  const r=size*(1+t*2);
+  ctx.globalAlpha=0.6*(1-t);
+  ctx.strokeStyle="#ffeb3b";
+  ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.arc(e.x,e.y,r,0,Math.PI*2);
+  ctx.stroke();
+ }
+ ctx.restore();
 const pulse=1+0.25*Math.sin(elapsed*0.01);
 const fs=size*pulse;
 const fx=fruit.x*size+(size-fs)/2;
@@ -503,15 +551,14 @@ if(overlay){
  ctx.fillStyle="#000";
  ctx.fillRect(0,0,canvas.width,canvas.height);
  ctx.restore();
- drawOverlayBox(ctx,overlay.title||"",overlay.text||"");
+ drawOverlayBox(ctx,overlay);
 }
-if(gameState===State.paused){
- drawOverlayBox(ctx,"Paused"," ");
-}
-if(gameState===State.init&&!playing){
- drawOverlayBox(ctx,"Snake","Tap Start to play");
-}
- if(edgePulseUntil&&elapsed>edgePulseUntil){playArea?.classList.remove('edge-pulse');edgePulseUntil=0}
+ if(gameState===State.paused){
+  drawOverlayBox(ctx,{title:"Paused",text:" ",buttonText:"Resume"});
+ }
+ if(gameState===State.init&&!playing){
+  drawOverlayBox(ctx,{title:"Hafsa Let's Go",text:"Double-tap to start"});
+ }
 }
 function loop(ts){
 if(!last)last=ts;
@@ -520,14 +567,19 @@ last=ts;
 if(playing)update(dt);
 draw();
  if(gameState===State.playing&&elapsed>=nextQuoteAt){scheduleGameplayQuote()}
- if(overlay && !restartAt && elapsed>=overlay.start+overlay.duration){overlay=null}
+if(overlay && !restartAt && elapsed>=overlay.start+overlay.duration){overlay=null}
  if(restartAt&&elapsed>=restartAt){reset();start();overlay=null;restartAt=null}
 requestAnimationFrame(loop);
+let overlayTapTs=0;
 if(tapOverlay){
  tapOverlay.addEventListener('click',()=>{
-  tapOverlay.style.transition='opacity .18s ease';
-  tapOverlay.style.opacity='0';
-  setTimeout(()=>{tapOverlay.remove();frame?.classList.add('active');reset();start();},200);
+  const now=performance.now();
+  if(overlayTapTs && now-overlayTapTs<=doubleTapThreshold){
+   tapOverlay.style.transition='opacity .18s ease';
+   tapOverlay.style.opacity='0';
+   setTimeout(()=>{tapOverlay.remove();frame?.classList.add('active');reset();start();},200);
+  }
+  overlayTapTs=now;
  });
 }
 }
@@ -536,6 +588,8 @@ playing=true;
  tryFullscreen();
  nextQuoteAt=elapsed+gameQuoteIntervalMs;
  setState(State.playing,"start");
+ playStart();
+ showStartCue();
 }
 function pause(){
 playing=false;
@@ -550,12 +604,15 @@ else if(k==="arrowdown"||k==="s")setDir(0,1);
 else if(k==="arrowleft"||k==="a")setDir(-1,0);
 else if(k==="arrowright"||k==="d")setDir(1,0);
 else if(k===" ")playing=!playing;
-else if(k==="enter"){reset();start();}
+else if(k==="enter"){if(gameState===State.lost||gameState===State.init)safeRestart()}
 });
 let t0=null;
 canvas.addEventListener("touchstart",e=>{const t=e.touches[0];t0={x:t.clientX,y:t.clientY};e.preventDefault();},{passive:false});
-canvas.addEventListener("touchmove",e=>{const t=e.touches[0];const r=canvas.getBoundingClientRect();const x=t.clientX-r.left;const y=t.clientY-r.top;const th=Math.max(10,Math.floor(size*0.25));if(x<th||y<th||x>r.width-th||y>r.height-th){edgePulseUntil=elapsed+400;playArea?.classList.add('edge-pulse')}},{passive:true});
-canvas.addEventListener("touchend",e=>{if(!t0)return;e.preventDefault();const t=e.changedTouches[0];const dx=t.clientX-t0.x;const dy=t.clientY-t0.y;const ax=Math.abs(dx),ay=Math.abs(dy);const th=Math.max(18,Math.floor(size*0.25));if(ax>ay&&ax>th)setDir(dx>0?1:-1,0);else if(ay>ax&&ay>th)setDir(0,dy>0?1:-1);t0=null;},{passive:false});
+canvas.addEventListener("touchmove",e=>{const t=e.touches[0];const r=canvas.getBoundingClientRect();const x=t.clientX-r.left;const y=t.clientY-r.top;},{passive:true});
+canvas.addEventListener("touchend",e=>{if(!t0)return;e.preventDefault();const t=e.changedTouches[0];const now=performance.now();const r=canvas.getBoundingClientRect();const cx=t.clientX-r.left;const cy=t.clientY-r.top;const dx=t.clientX-t0.x;const dy=t.clientY-t0.y;const ax=Math.abs(dx),ay=Math.abs(dy);const th=Math.max(18,Math.floor(size*0.25));if(ax>ay&&ax>th)setDir(dx>0?1:-1,0);else if(ay>ax&&ay>th)setDir(0,dy>0?1:-1);tapEffects.push({x:cx,y:cy,start:elapsed});
+ if(overlay && overlay.buttonRect){const b=overlay.buttonRect;const inside=cx>=b.x && cx<=b.x+b.w && cy>=b.y && cy<=b.y+b.h; if(inside){ if(lastTapTs && now-lastTapTs<=doubleTapThreshold){safeRestart()} }}
+ if(lastTapTs && now-lastTapTs<=doubleTapThreshold){ if(gameState===State.init){safeRestart()}else if(gameState===State.lost){safeRestart()}else if(gameState===State.paused){playing=true;setState(State.playing,"resume")} }
+ lastTapTs=now;lastTapPos={x:cx,y:cy};t0=null;},{passive:false});
 btnAddQuote?.addEventListener("click",()=>{const s=sanitizeQuote(quoteInput?.value||"");if(s){quotesUser.push(s);saveQuotes();quoteInput.value="";rotateQuote()}});
 quoteInput?.addEventListener("keydown",e=>{if(e.key==="Enter"){const s=sanitizeQuote(quoteInput?.value||"");if(s){quotesUser.push(s);saveQuotes();quoteInput.value="";rotateQuote()}}});
 window.SnakeAPI={start,pause,reset,addQuote:(q)=>{const s=sanitizeQuote(q);if(s){quotesUser.push(s);saveQuotes();rotateQuote()}}};
@@ -575,3 +632,13 @@ window.addEventListener("orientationchange",()=>resizeCanvas());
  updateQuoteVisibility();
  readHigh();
 requestAnimationFrame(loop);
+canvas.addEventListener("click",e=>{const now=performance.now();const r=canvas.getBoundingClientRect();const cx=e.clientX-r.left;const cy=e.clientY-r.top;tapEffects.push({x:cx,y:cy,start:elapsed});if(overlay && overlay.buttonRect){const b=overlay.buttonRect;const inside=cx>=b.x && cx<=b.x+b.w && cy>=b.y && cy<=b.y+b.h;if(inside){if(lastTapTs && now-lastTapTs<=doubleTapThreshold){safeRestart()}}}if(lastTapTs && now-lastTapTs<=doubleTapThreshold){ if(gameState===State.init){safeRestart()}else if(gameState===State.lost){safeRestart()}else if(gameState===State.paused){playing=true;setState(State.playing,"resume")} }lastTapTs=now});
+function playStart(){
+ playEat();
+ setTimeout(()=>beep(880,0.09,"sine",0.06),60);
+}
+function showStartCue(){
+ const x=canvas.width/2;
+ const y=canvas.height*0.15;
+ floats.push({text:"Let's go Hafsa!",x,y,start:elapsed,duration:1600});
+}
