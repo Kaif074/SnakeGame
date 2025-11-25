@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Snake</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<div id="tapOverlay"><div class="tap-msg">Tap to start</div></div>
+<div class="frame">
+ <div class="topbar">
+  <div class="topbar-left"><span class="fruit">🍎</span><span id="scoreTop">0</span></div>
+  <div class="topbar-right"><button class="icon-btn" id="soundBtn">🔊</button><button class="icon-btn" id="closeBtn">✕</button></div>
+ </div>
+ <div class="board"><div class="play-area"><canvas id="game" width="500" height="500"></canvas></div></div>
+</div>
+</div>
+<script src="script.js"></script>
+</body>
+</html>
