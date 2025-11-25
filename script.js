@@ -20,8 +20,10 @@ const optionsBox=document.querySelector('.options');
 const topbar=document.querySelector('.topbar');
 const tapOverlay=document.getElementById('tapOverlay');
 const frame=document.querySelector('.frame');
-const cols=25;
-const rows=25;
+let baseCols=25;
+let baseRows=25;
+let cols=baseCols;
+let rows=baseRows;
 let size=20;
 let stepMs=420;
 const minStepMs=84;
@@ -136,7 +138,9 @@ function eq(a,b){return a.x===b.x&&a.y===b.y}
 function inside(p){return p.x>=0&&p.y>=0&&p.x<cols&&p.y<rows}
 function reset(){
 score=0;
-snake=[{x:12,y:12},{x:11,y:12},{x:10,y:12}];
+const cx=Math.floor(cols/2);
+const cy=Math.floor(rows/2);
+snake=[{x:cx,y:cy},{x:cx-1,y:cy},{x:cx-2,y:cy}];
 dir={x:1,y:0};
 nextDir={x:1,y:0};
 grow=0;
@@ -342,12 +346,14 @@ function rotateQuote(){
 }
 function resizeCanvas(){
  const availW=Math.floor(window.innerWidth);
- const topH=(topbar?.offsetHeight||0)+16;
+ const topH=(topbar?.offsetHeight||0);
  const availH=Math.floor(window.innerHeight - topH);
- const s=Math.floor(Math.min(availW/cols,availH/rows));
- size=Math.max(10,s);
- canvas.width=size*cols;
- canvas.height=size*rows;
+ const s=Math.max(8, Math.floor(Math.min(availW/baseCols, availH/baseRows)));
+ size=s;
+ cols=Math.floor(availW/size);
+ rows=Math.floor(availH/size);
+ canvas.width=cols*size;
+ canvas.height=rows*size;
  if(playArea){playArea.style.width=canvas.width+"px";playArea.style.height=canvas.height+"px"}
  initGrass();
 }
@@ -622,10 +628,10 @@ closeBtn?.addEventListener("click",()=>{pause()});
 quoteRate?.addEventListener("input",()=>{const v=Number(quoteRate.value);gameQuoteIntervalMs=v*1000;quoteRateLabel.textContent=v+"s"});
 function readHigh(){try{high=Number(localStorage.getItem("snake_high")||0)}catch(e){high=0}if(highEl)highEl.textContent=String(high)}
 function writeHigh(){try{localStorage.setItem("snake_high",String(high))}catch(e){}if(highEl)highEl.textContent=String(high)}
+resizeCanvas();
 reset();
 initGrass();
 initFruits();
-resizeCanvas();
 window.addEventListener("resize",()=>resizeCanvas());
 window.addEventListener("orientationchange",()=>resizeCanvas());
  loadQuotes();
